@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+
+# never publish per-book work products or secrets
+*.env
+*.epub
+*.md.orig
+clean.py
+description.json
+alt_text.json
+proof_*.json
+images/
+pdf2epub-source/
