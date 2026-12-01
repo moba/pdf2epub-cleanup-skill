@@ -51,6 +51,9 @@ Bundled helpers (in this skill dir):
   scan pages; optionally drops duplicate pages and prepends a cover. Run with a
   Python that has pikepdf (ocrmypdf's libexec venv). See "Scans without a
   usable text layer".
+- `recompress_pdf.py IN.pdf OUT.pdf [--quality 75]` — halves a scanned PDF:
+  greyscale JPEG for pages without colour at the same pixel size, colour pages
+  kept, OCR text layer untouched. Needs pikepdf. See "Scan input".
 - `examples/olmocr_vision/` — the worked two-engine pipeline from one book
   (olmOCR page text + Vision geometry → chapter files with footnotes, italics,
   page-list, printed Contents and linked Index): `assemble.py`, `bookcfg.py`
@@ -746,6 +749,38 @@ Some print layouts carry meaning and must survive the reflow:
 - **Centred verse with `***` separators**: keep centred consecutive lines in
   one block joined by `<br/>`; keep `***` as a scene break and never let a
   bold-style pass turn it into an empty heading.
+
+### Scan input: resolution, colour, file size
+
+Measured on three user scans: all were **colour JPEG at 129–172 ppi** (41,
+169 and 395 MB for 154, 395 and 691 pages). Their size came from colour and
+light compression, not from resolution — which was *below* what OCR wants.
+
+- **Don't downscale before OCR — upscale.** Render to 300 dpi for Vision
+  (measured gain, see Pipeline step 1). olmOCR resizes every page to 1288 px on
+  the long side internally, so large renders cost it nothing. The 300 dpi
+  renders are temporary work files (≈ 0.9 MB/page); delete them when done.
+- **Recompressing the searchable PDF**: `recompress_pdf.py IN OUT
+  [--quality 75]` re-encodes every page image without colour as greyscale
+  JPEG at the *same pixel size* (the OCR layer stays aligned; the text layer is
+  untouched) and keeps colour pages (covers, colour photos — detected by
+  saturation) as they were. Measured: 45 → 22, 177 → 87, 415 → 203 MB, text
+  layer byte-identical on every page, quality 75 visually clean at 130–170 ppi.
+  **Don't downsample below ~150 ppi** (footnote type breaks up) and **never
+  use lossy JBIG2** for a reference copy — its pattern matching can swap
+  similar glyphs. Keep the untouched scan as the master; the searchable PDF is
+  derived and can be rebuilt with `vision_layer.py`.
+- **Advice to give the person scanning** (record it in the handover):
+  - text pages at **300 dpi greyscale** (400 dpi for small print or footnote-
+    heavy books) — better OCR of small type and more reliable italic/bold
+    detection from stroke geometry;
+  - **colour only for the cover and colour photo pages**;
+  - save as JPEG ≈ quality 85 (or a PDF with that compression), one file per
+    book, pages in order, no duplicates; include **both covers** (the back
+    cover usually carries the blurb for `dc:description`);
+  - check the page sequence before handing over (a missed leaf costs a
+    rescan later — see the folio audit).
+  This gives sharper text than 150 ppi colour at a similar file size.
 
 ### Covers
 
