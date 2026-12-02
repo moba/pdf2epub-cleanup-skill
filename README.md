@@ -74,6 +74,8 @@ All are standalone and read-only unless stated otherwise.
 | `highlight_scan.py` | Finds highlighter ink, the one loss both OCR passes share. |
 | `deepseek.py`, `deepseek_alt.py`, `deepseek_proof.py` | Bulk alt-text drafting and OCR proofreading via the DeepSeek API (cents per book). |
 | `vision_layer.py` | Spaced, invisible line-level OCR layer from Apple Vision JSONL over the original scan pages; drops duplicate pages, prepends a cover. Needs `pikepdf`. |
+| `recompress_pdf.py` | Halves a scanned PDF: greyscale JPEG for pages without colour at the same pixel size, colour pages kept, OCR text layer untouched. Needs `pikepdf`. |
+| `ligature_check.py`, `spellcheck.swift` | Finds words whose fi/fl/ff/ft/Th ligature a PDF's text layer dropped (`fnden`, `Teater`) and proposes repairs checked against the macOS system speller; reports "no systematic damage" on unaffected books. |
 | `examples/olmocr_vision/` | Worked two-engine pipeline from one book: olmOCR text + Vision geometry → chapters, footnotes, italics, page-list, Contents, Index; cross-engine diff; GPU queue. Adapt the paths. |
 
 ### Companion skill: `image-ocr/`

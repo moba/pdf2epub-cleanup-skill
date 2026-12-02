@@ -54,6 +54,11 @@ Bundled helpers (in this skill dir):
 - `recompress_pdf.py IN.pdf OUT.pdf [--quality 75]` — halves a scanned PDF:
   greyscale JPEG for pages without colour at the same pixel size, colour pages
   kept, OCR text layer untouched. Needs pikepdf. See "Scan input".
+- `ligature_check.py book.md [...] --speller ./spellcheck --lang de` — finds
+  words whose fi/fl/ff/ft/Th ligature the PDF text layer dropped (`fnden`,
+  `häufg`, `Teater`) and proposes one-letter repairs checked against the macOS
+  system speller (`spellcheck.swift`, build command in its header). See
+  "Dropped ligatures in born-digital PDFs".
 - `examples/olmocr_vision/` — the worked two-engine pipeline from one book
   (olmOCR page text + Vision geometry → chapter files with footnotes, italics,
   page-list, printed Contents and linked Index): `assemble.py`, `bookcfg.py`
@@ -845,6 +850,48 @@ dropped on genuinely hyphenated compounds (below).
 **Do not use quote-mark parity as a check on an English book.** A quotation
 running over several paragraphs opens at each paragraph and closes once, so odd
 `"` counts per file are correct typography, not damage.
+
+## Dropped ligatures in born-digital PDFs
+
+Some born-digital PDFs set ligatures (fi, fl, ff, ft, Th) from a font without
+a usable ToUnicode mapping. The text layer — and therefore marker 1.x and
+pdftotext — keeps only one letter of the pair, so words come out one letter
+short: `fnden` (finden), `häufg` (häufig), `Stofe` (Stoffe), `Botschaf`
+(Botschaft), `Teater` (Theater), `Konfikt`, `überfüssig`. Measured on a
+15-page excerpt of a German trade book: **152 damaged occurrences** (66
+distinct words), and the damage is **systematic** — every occurrence of
+"häufig" was broken, so the correct form never appears in the book.
+
+Consequences for detection:
+
+- **The book's own vocabulary can't confirm the repair** (the correct form is
+  absent). `ligature_check.py` found 0 of 66 that way. Use a dictionary: the
+  bundled `spellcheck.swift` queries the macOS system speller (every language
+  macOS ships; no download). It must run **outside the Claude Code sandbox** —
+  inside it the spell XPC service is blocked and every word "passes" (the
+  script detects that and stops).
+- **Candidates are one inserted letter**: `i/l/f/t/h` right after an `f`, `h`
+  right after `T`/`t`. A repair is proposed only if the damaged form is
+  rejected and exactly one candidate is accepted. Measured: **51 correct
+  repairs covering 83 % of the damaged occurrences, 0 wrong repairs**.
+- **Spellers accept many damaged compounds** (`ofenbar` = Ofen+bar,
+  `Stafel`, `Hälfe`), and some damaged forms are real words (`hilf` for
+  hilft, `verkauf`, `Profs`). Those can't be decided by spelling; the script
+  lists them as **REVIEW** (damaged form and a repair both real words) — in
+  the measured excerpt 30 entries, 10 of them real damage, bringing coverage
+  to 91 %. Decide them in context or via the DeepSeek proofreading pass.
+- **Gate on "systematic"**: an undamaged book yields 0–4 repairable words
+  (coincidences like `Tai`→`Thai`, and the book's own printed typos), a
+  damaged one dozens. Below `--min-repairs` (default 10) the script reports
+  "no systematic ligature damage" and suppresses the review list. Measured:
+  three English and one 690-page German book without the defect → 0, 0, 0
+  and 4 (all correctly not called damage).
+- Never apply the list blindly: the 4 hits in the undamaged German book
+  included two **printed typos** an image check had deliberately restored.
+- marker 2.0 re-OCRs such blocks with its VLM and fixes the ligatures (126
+  words in the same excerpt) — but needs llama.cpp, is ~11× slower there and
+  flattens code blocks (see the pdf2epub fork's notes); for marker 1.x output
+  this script is the cheap repair.
 
 ## Hyphens dropped at a printed line break (born-digital *and* re-OCR'd)
 
