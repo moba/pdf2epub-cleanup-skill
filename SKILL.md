@@ -54,6 +54,12 @@ Bundled helpers (in this skill dir):
 - `sidebar_boxes.py pages/p-*.jpg` — finds boxed text sidebars (a ruled
   frame around text) on page renders and prints `{pdf_page: [y0, y1]}` for the
   assembler's `SIDEBARS` map. See "Boxed sidebars float across the text".
+- `superscript_marks.py pages/p-*.jpg --vision vision300.jsonl [--sheet DIR]`
+  — finds superscript note markers on the page images by geometry (raised,
+  digit-sized glyphs after a word), reads each with tesseract, and records the
+  Vision words before it. The image-side check for endnote/footnote markers
+  that every OCR engine drops or misreads. See "Finding superscript markers
+  on the page image".
 - `recompress_pdf.py IN.pdf OUT.pdf [--quality 75]` — halves a scanned PDF:
   greyscale JPEG for pages without colour at the same pixel size, colour pages
   kept, OCR text layer untouched. Needs pikepdf. See "Scan input".
@@ -1851,6 +1857,40 @@ build a glyph→digit table. Instead reconstruct **positionally, per chapter**:
   chapter's notes into its chapter file as `[^n]:` defs (drop the back
   section), and validate per file: every ref has a def and vice versa, and the
   def count equals the printed note count.
+
+## Finding superscript markers on the page image
+
+`superscript_marks.py` lists every raised, digit-sized glyph that follows a
+word, with the page, the pixel box, tesseract's digit reading and the Vision
+words before it, plus contact sheets. It is the image-side check for note
+markers, which every OCR engine drops or misreads (Apple Vision read a German
+paperback's superscripts as apostrophes or not at all). Per notes group, the
+marks found between the chapter pages give the marker count and pages
+independently of any OCR text: a run of notes with no marks across a page
+boundary points at a missing page, a duplicate digit at a printing quirk (one
+book printed the same marker number twice and omitted the next), and the mark
+nearest a guessed anchor tells you where the note really goes. What it took to
+get usable numbers out of it, on a German paperback with 58 markers verified by
+eye:
+
+- Take each line's baseline from Vision's line box, not from the page's ink
+  profile (adjacent lines merge into one band), and only from the lower half
+  of the box — Vision's boxes are taller than the line pitch, so the line
+  above leaks in and every ordinary letter looks raised.
+- Require ~x-height (0.75–1.15): apostrophes and the raised German closing
+  quote “ are the commonest false hits and are shorter.
+- The glyph to the left must reach the baseline — directly, or through the
+  dot of `?`/`!`. German typesetting kerns the full stop *under* the
+  superscript, so "something below the mark" must only reject letter-sized
+  glyphs (accents), never dots.
+- Run tesseract with the crop's directory as cwd and bare file names
+  (Leptonica fails on absolute temp paths and every reading comes back
+  empty). Even then it read old-style superscript figures ~60 % exactly —
+  the digit is a hint; the note sequence and the image decide.
+- Result: 50/58 markers + 53 false hits (mostly the curve of `?`/`!`, which
+  geometry cannot tell from a mark with a kerned full stop), or with
+  `--digits-only` 36/58 + 6 false. Use the full list with the contact sheets
+  for checking, the filtered one when you need few false positives.
 
 ## Bare footnote ref glued to a heading
 
