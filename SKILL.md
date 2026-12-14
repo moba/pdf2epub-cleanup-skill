@@ -60,6 +60,12 @@ Bundled helpers (in this skill dir):
   Vision words before it. The image-side check for endnote/footnote markers
   that every OCR engine drops or misreads. See "Finding superscript markers
   on the page image".
+- `xocr_words.py olmocr.jsonl vision300.jsonl [--pages A-B]` — word-level
+  diff of olmOCR page text against Apple Vision, every disagreement with its
+  Vision line box; `adjudicate_crops.py disagreements.json pages/ OUT --split N`
+  turns it into captioned contact sheets and N agent parts;
+  `adjudicate_brief.md` is the agent brief template. See "Cross-engine
+  adjudication".
 - `recompress_pdf.py IN.pdf OUT.pdf [--quality 75]` — halves a scanned PDF:
   greyscale JPEG for pages without colour at the same pixel size, colour pages
   kept, OCR text layer untouched. Needs pikepdf. See "Scan input".
@@ -620,8 +626,10 @@ olmOCR instance at a time on 24 GB RAM** — queue books sequentially
    one markdown blob per page.
 6. **Assemble** (`examples/olmocr_vision/assemble.py`): per page, olmOCR blocks
    + Vision geometry → chapter files (details below).
-7. **Cross-engine diff** (`xcheck.py`) → every disagreement adjudicated on the
-   page image by a subagent → per-file fixes.
+7. **Cross-engine diff** (`xocr_words.py`) → every disagreement adjudicated on
+   the page image by subagents (`adjudicate_crops.py`, `adjudicate_brief.md`)
+   → per-file `{file, old, new}` fixes the assembler applies. `xcheck.py` in
+   the example finds only long gaps (dropped lines/paragraphs).
 8. DeepSeek proofread (cheap, finds a different set), italics/bold from the
    scan, Index/Contents rebuilt with page links, build, scrub, epubcheck.
 
@@ -729,6 +737,49 @@ DeepSeek later flagged 13 such words ("flax cerebri", "rather that",
 places of one 690-page book (missing, glued to the word, or read as `ạ`) and
 misreads umlauts into other valid words (`wachst` for *wächst*, `Antangs`).
 Use it for geometry and as the second opinion only.
+
+### Cross-engine adjudication
+
+The procedure that turns "two engines disagree" into fixes, as three steps any
+book can reuse:
+
+1. `xocr_words.py olmocr.jsonl vision300.jsonl --pages A-B` diffs the *raw*
+   olmOCR page text against Vision's lines, token by token per page, so it
+   runs before (and independently of) assembly. Each hunk carries the Vision
+   line indices and a bbox. What it drops as noise, each class measured on
+   116 pages of an English handbook (96 → 54 hunks): running heads olmOCR kept,
+   note-marker digits (olmOCR `Clinic5`, Vision `consciousnessi23`; refs are
+   checked separately), and Vision reading a curly opening quote as a glued
+   `i` (`iFinally`, `youiRecognition`, `Needsi`). **Keep those filters narrow
+   and logged** — the first version ignored any extra `i` and any trailing
+   `i`/`l`, which also swallows real olmOCR errors of the same shape (`Modell`
+   → `Model`, `sein` → `sen`, `frei` → `fre`). Now an extra `i` is only noise
+   at an olmOCR word boundary, never when the Vision token is itself a word the
+   book uses, a bare trailing `l` never is, and every skipped hunk goes with
+   its reason to `<out>.skipped.json`: read it once per book. Line-end
+   hyphenation is joined on the Vision side; tokens are Unicode words, so
+   umlauts and diacritics compare as printed.
+2. `adjudicate_crops.py disagreements.json pages/ adj/ --split N` writes one
+   captioned crop per hunk (both readings in the caption), eight to a sheet,
+   and splits the list into N parts on page boundaries. An agent reads a sheet
+   per eight entries instead of cropping each one — and the sheets are what
+   you spot-check afterwards.
+3. One agent per part with `adjudicate_brief.md` filled in. It returns
+   `{file, old, new, id, why}` fixes with `old` unique in its file, and a
+   report with counts. The assembler applies them after rendering (both
+   assemblers here read a fixes JSON and log "superseded"/"not applied").
+
+First full run (a 124-page English handbook, 54 hunks, two Sonnet agents,
+~45 s each): 42 were Vision's misreadings or intended absences (figure
+labels, tables rebuilt by hand), 12 needed fixes, 0 unclear. The 12: four
+times olmOCR "corrected" the print (a rare spelling, an odd surname, the
+author's own misspelling), five plain misreadings in notes and bibliography
+(two cited surnames, an invented letter in a URL), three photo captions
+olmOCR had dropped entirely. Exactly the fluent kind spell checks and
+proofreading models wave through: DeepSeek's proofread of the same text
+returned 7 findings, all 7 printed exactly so. One run-time lesson: a fix that
+inserts a caption must not be anchored on the image reference — alt text is
+filled in afterwards and the anchor no longer matches (the brief says so now).
 
 ### Italics and bold from the scan — calibrate per font
 
