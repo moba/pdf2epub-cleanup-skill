@@ -51,6 +51,9 @@ Bundled helpers (in this skill dir):
   scan pages; optionally drops duplicate pages and prepends a cover. Run with a
   Python that has pikepdf (ocrmypdf's libexec venv). See "Scans without a
   usable text layer".
+- `sidebar_boxes.py pages/p-*.jpg` — finds boxed text sidebars (a ruled
+  frame around text) on page renders and prints `{pdf_page: [y0, y1]}` for the
+  assembler's `SIDEBARS` map. See "Boxed sidebars float across the text".
 - `recompress_pdf.py IN.pdf OUT.pdf [--quality 75]` — halves a scanned PDF:
   greyscale JPEG for pages without colour at the same pixel size, colour pages
   kept, OCR text layer untouched. Needs pikepdf. See "Scan input".
@@ -754,6 +757,44 @@ Some print layouts carry meaning and must survive the reflow:
 - **Centred verse with `***` separators**: keep centred consecutive lines in
   one block joined by `<br/>`; keep `***` as a scene break and never let a
   bold-style pass turn it into an empty heading.
+
+### Boxed sidebars float across the text
+
+Practitioner books, textbooks and manuals set case reports, tips and
+definitions in **ruled boxes** that the typesetter floats wherever they fit —
+at the foot of a page, or as whole pages — **in the middle of a main-text
+sentence**. OCR reads the page top to bottom, so the box lands inside the
+paragraph, and the page-break joiner then glues the next page's continuation
+onto the *box's* last paragraph. Measured on one 124-page book: 10 boxes, 5 of
+them interrupting a sentence (`…and the pattern usually settles. Such` / two
+whole-page boxes / `changes are worth noting for later…`). The completeness
+check surfaces them as "doubtful joins" across pages; nothing else does.
+
+- **Find the boxes from the scan**, not the text: `sidebar_boxes.py` takes every
+  long horizontal rule (on a vertically dilated mask, so a slightly skewed rule
+  is one run), pairs it with the farthest opposite rule that keeps *both* side
+  edges ruled (≥ 85 % of rows inked within ±30 px — scanned frame edges are
+  skewed and broken), and rejects frames with a long vertical rule or heavy ink
+  inside (ruled tables, framed photos). On that book: 10/10 boxes, plus 2 false
+  hits — framed figures with a pale interior. **Drop every hit that overlaps a
+  figure box**, and look at the rest. Measures that failed first: the longest
+  dark run per row (a skewed rule splits into two runs, so the box came out
+  half-width), and the nearest opposite rule (a bold title line inside the box
+  passes as a rule and splits the box in two).
+- **Split the blocks by position**: a block belongs to the box when more of its
+  words were read by Vision inside the box than outside — or when it equals a
+  Vision line inside the box (the box title often repeats a phrase the main
+  text also uses, so the word count ties).
+- **Emit the box after the paragraph it interrupts**: if the last main-text
+  block before it ends open (no closing punctuation), defer the box until the
+  next page's continuation has been joined; consecutive whole-page boxes queue
+  up. A whole-page box carries its own page-break span, or page 51's marker ends
+  up on page 53's text.
+- **Render it as a blockquote** with the short first line as a bold title, not
+  as a heading (box titles are not part of the chapter outline and would break
+  the heading levels). Note refs can sit inside a box, so search the box text
+  for them too. `examples/olmocr_vision/assemble.py` implements all of this
+  behind `bookcfg.SIDEBARS`.
 
 ### Scan input: resolution, colour, file size
 

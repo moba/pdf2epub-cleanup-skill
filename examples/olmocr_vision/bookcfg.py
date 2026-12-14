@@ -61,6 +61,7 @@ NOT_HEADINGS = {
 }
 
 # ---------------------------------------------------------------- repairs
+SIDEBARS = {}                        # pdf page -> (y0, y1) of a boxed text sidebar (sidebar_boxes.py)
 SPECIAL_PAGE = {}                    # pdf page -> replacement olmOCR text
 
 # (old, new) on each rendered chapter file — e.g. a footnote mark both OCR

@@ -14,6 +14,9 @@ Stage 1 (per page)
     the previous page's last note. Notes olmOCR dropped are rebuilt from Vision.
   * footnote refs restored per page, only for that page's note numbers.
   * italics (<OCR_DIR>/italic_agent/italics.jsonl) applied per page.
+  * boxed sidebars (bookcfg.SIDEBARS, from sidebar_boxes.py): blocks whose words
+    sit inside the box are taken out of the text flow; stage 2 emits them as a
+    blockquote after the main-text paragraph they interrupt.
 Stage 2: page stream -> chapter files with page-list spans, H1 from the
 printed Contents, heading classification, notes as [^label] at file end.
 
@@ -28,6 +31,10 @@ HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE))
 from bookcfg import (CHAPTERS, HEADINGS, NOT_HEADINGS, SPECIAL_PAGE, SPECIAL_TEXT,  # noqa
                      REGION_FIXES, OCR_DIR, DUP, BODY, ITALICS_FROM, folio)
+try:
+    from bookcfg import SIDEBARS   # pdf page -> (y0, y1) of a boxed text sidebar
+except ImportError:
+    SIDEBARS = {}
 
 OCR = HERE.parent / OCR_DIR
 OUT = HERE / "out"
@@ -132,6 +139,26 @@ def geometry(obs, fol):
     return {"margin": margin, "first_x": body[0][1] if body else None,
             "first_text": body[0][3] if body else "", "notes": notes,
             "vnotes": [" ".join(v) for v in vtext], "body_lines": [b[3] for b in body]}
+
+
+def split_sidebar(bl, obs, box):
+    """(main, aside): a block goes to the sidebar when more of its words were
+    read by Vision inside the box than outside it."""
+    inside, outside, in_lines = Counter(), Counter(), set()
+    for o in obs:
+        b = o["boundingBox"]
+        cy = b["y"] + b["height"] / 2
+        if box[0] <= cy <= box[1]:
+            in_lines.add(norm(o["text"]))
+        (inside if box[0] <= cy <= box[1] else outside).update(
+            norm(w) for w in o["text"].split() if norm(w))
+    main, aside = [], []
+    for b in bl:
+        t = [norm(w) for w in re.sub(r"<[^>]+>", " ", b).split() if norm(w)]
+        i = sum(1 for w in t if inside[w]); o_ = sum(1 for w in t if outside[w])
+        whole = norm(re.sub(r"<[^>]+>", " ", b)) in in_lines     # e.g. the box title
+        (aside if t and (i > o_ or whole) else main).append(b)
+    return main, aside
 
 
 # ------------------------------------------------------------------ text utils
@@ -250,6 +277,10 @@ def stage1(olm, vis, ital):
         text = text.translate(str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789"))
         text = re.sub(r"<sup>(\d{1,2})</sup>", r"\1", text)
         bl = [b for b in blocks(text) if not is_furniture(b, fol)]
+        asides = []
+        if n in SIDEBARS:
+            bl, asides = split_sidebar(bl, vis.get(n, []), SIDEBARS[n])
+            log(f"p{n}: {len(asides)} sidebar block(s)")
         g = geometry(vis.get(n, []), fol) if n in BODY else None
         notes = []          # [num or None, text]
         if g and g["notes"]:
@@ -294,12 +325,12 @@ def stage1(olm, vis, ital):
                     notes.append([num, NOTE_RE.sub("", g["vnotes"][j], 1) if num else g["vnotes"][j]])
         if n >= ITALICS_FROM:
             nt = [t for _, t in notes]
-            res = apply_italics(bl + nt, ital.get(n, []), n)
-            bl = res[:len(bl)]
-            for j, t in enumerate(res[len(bl):]):
+            res = apply_italics(bl + asides + nt, ital.get(n, []), n)
+            bl, asides = res[:len(bl)], res[len(bl):len(bl) + len(asides)]
+            for j, t in enumerate(res[len(bl) + len(asides):]):
                 notes[j][1] = t
         indent = (g["first_x"] - g["margin"]) if g and g["first_x"] is not None else None
-        pages.append({"n": n, "folio": fol, "blocks": bl, "notes": notes, "indent": indent,
+        pages.append({"n": n, "folio": fol, "blocks": bl, "asides": asides, "notes": notes, "indent": indent,
                       "vbody": g["body_lines"] if g else []})
     return pages
 
@@ -368,6 +399,24 @@ def place_ref_vision(blocks_, vbody, num, lab):
     return False
 
 
+def aside_md(paras, lead=""):
+    """a boxed sidebar as one blockquote; a short first line is its (bold) title."""
+    out = []
+    for j, x in enumerate(paras):
+        x = re.sub(r"^#{1,6}\s+", "", x.strip())
+        core = x.replace("*", "").strip()
+        if j == 0 and len(core) < 90 and not re.search(r"[.,;:!?]$", core):
+            x = "**" + core + "**"
+        out.append(re.sub(r"^[•·]\s*", "- ", x))
+    out[0] = lead + out[0]
+    return "\n>\n".join("> " + x for x in out)
+
+
+def open_ended(b):
+    s = re.sub(r"<span[^>]*></span>|\[\^[^\]]+\]", "", b).rstrip().rstrip("*").rstrip()
+    return bool(s) and not s.startswith(("#", ">")) and not re.search(r"[.!?:;”\")\]…]$", s)
+
+
 def stage2(pages):
     vocab = Counter(w.lower() for p in pages for b in p["blocks"]
                     for w in re.findall(r"[A-Za-z]+(?:-[A-Za-z]+)*", b))
@@ -409,6 +458,9 @@ def stage2(pages):
                     first_new = False
                     log(f"p{n}: joined indented continuation: …{pv[-30:]} | {blocks_[0][:30]}")
         # footnote refs on this page
+        asides = list(p.get("asides", []))
+        nb = len(blocks_)
+        blocks_ = blocks_ + asides                         # note refs may sit in a sidebar
         nums = [x[0] for x in p["notes"] if x[0] is not None]
         labmap = {}
         for num in nums:
@@ -442,14 +494,24 @@ def stage2(pages):
                 log(f"p{n}: orphan note continuation: {t[:60]}")
             else:
                 cur["notes"].append([labmap[num], t])
+        blocks_, asides = blocks_[:nb], blocks_[nb:]
         # page-list span + join
         sp = span(p["folio"])
         if not blocks_:
-            cur["blocks"].append(sp); continue
+            if asides:                                     # sidebar-only page: span travels with it
+                box = aside_md(asides, sp)
+                if cur["blocks"] and open_ended(cur["blocks"][-1]):
+                    cur.setdefault("pending", []).append(box)
+                else:
+                    cur["blocks"].extend(cur.pop("pending", []) + [box])
+            else:
+                cur["blocks"].append(sp)
+            continue
+        mark = len(cur["blocks"])
         if n in chapter_at:
             cur["blocks"].insert(len(cur["blocks"]) - 1, sp)   # before H1
         prev = cur["blocks"][-1] if cur["blocks"] else ""
-        joinable = (not first_new and prev and not prev.startswith("#")
+        joinable = (not first_new and prev and not prev.startswith(("#", ">"))
                     and heading_level(blocks_[0]) is None and heading_level(prev) in (None, 3)
                     and not re.search(r"^\d{1,2}\.\s|^Part [IVX]", prev))
         if n in chapter_at:
@@ -470,6 +532,18 @@ def stage2(pages):
         else:
             cur["blocks"].append(sp + blocks_[0])
             cur["blocks"].extend(blocks_[1:])
+        if cur.get("pending"):
+            # sidebars deferred from earlier pages: after the paragraph they interrupted
+            # (joined above), or before this page's text if it did not run on
+            cur["blocks"][mark:mark] = cur.pop("pending")
+        if asides:
+            box = aside_md(asides)
+            if open_ended(cur["blocks"][-1]):
+                cur.setdefault("pending", []).append(box)
+            else:
+                cur["blocks"].append(box)
+    for f in files:
+        f["blocks"].extend(f.pop("pending", []))
     return files
 
 
