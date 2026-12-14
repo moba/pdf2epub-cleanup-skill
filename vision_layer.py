@@ -10,6 +10,8 @@ Helvetica with render mode 3, horizontally scaled to the line's box.
 Run with a Python that has pikepdf + Pillow (ocrmypdf's libexec python):
   vision_layer.py SRC.pdf vision.jsonl OUT.pdf [--drop 305,306] [--cover img]
           [--title T] [--author A]
+Pages with /Rotate (e.g. covers scanned landscape) are handled: Vision's boxes
+are in the displayed orientation and are mapped back to user space.
 """
 import argparse, io, json
 import pikepdf
@@ -58,7 +60,17 @@ def main():
         obs = vis[i].get("observations", [])
         mb = [float(v) for v in page.mediabox]
         W, H = mb[2] - mb[0], mb[3] - mb[1]
-        ops = [b"BT 3 Tr"]
+        # Vision boxes are in the *displayed* frame. On a page with /Rotate, lay the
+        # text out in that frame (origin 0,0) and map it back to user space with a cm.
+        rot = int(page.obj.get("/Rotate", 0)) % 360
+        pre = {90: b"0 1 -1 0 %.3f %.3f cm " % (mb[0] + W, mb[1]),
+               180: b"-1 0 0 -1 %.3f %.3f cm " % (mb[0] + W, mb[1] + H),
+               270: b"0 -1 1 0 %.3f %.3f cm " % (mb[0], mb[1] + H)}.get(rot, b"")
+        if rot in (90, 270):
+            W, H = H, W
+        if rot:
+            mb = [0.0, 0.0]
+        ops = [b"q " + pre + b"BT 3 Tr"]
         for o in obs:
             t = o["text"].strip()
             if not t:
@@ -74,7 +86,7 @@ def main():
             ops.append(b"/FOcr %.2f Tf %.2f Tz 1 0 0 1 %.2f %.2f Tm (%s) Tj"
                        % (size, tz, x0, base, pdfstr(t)))
             nlines += 1
-        ops.append(b"ET")
+        ops.append(b"ET Q")
         res = page.obj.get("/Resources")
         if res is None:
             page.obj.Resources = res = pikepdf.Dictionary()
