@@ -54,6 +54,10 @@ Bundled helpers (in this skill dir):
 - `sidebar_boxes.py pages/p-*.jpg` — finds boxed text sidebars (a ruled
   frame around text) on page renders and prints `{pdf_page: [y0, y1]}` for the
   assembler's `SIDEBARS` map. See "Boxed sidebars float across the text".
+- `endnotes_link.py OUT_DIR groups.json [--dry-run]` — links a printed
+  endnotes section to its in-text markers by sequence alignment and moves each
+  note into the chapter file that cites it as a `[^n]` footnote. See "Linking
+  endnotes to their markers".
 - `superscript_marks.py pages/p-*.jpg --vision vision300.jsonl [--sheet DIR]`
   — finds superscript note markers on the page images by geometry (raised,
   digit-sized glyphs after a word), reads each with tesseract, and records the
@@ -1942,6 +1946,58 @@ eye:
   geometry cannot tell from a mark with a kerned full stop), or with
   `--digits-only` 36/58 + 6 false. Use the full list with the contact sheets
   for checking, the filtered one when you need few false positives.
+
+## Linking endnotes to their markers
+
+`endnotes_link.py` does the mechanical part of "Endnote superscripts OCR'd
+into punctuation glyphs" once the
+chapter files exist: it parses the endnotes file into numbering runs, finds
+the marker candidates in the chapter text, aligns them to 1..N, writes `[^n]`
+refs and moves each definition into the file that cites it (popup footnotes in
+the EPUB; the notes file is emptied and dropped from the chapter list).
+
+- **A numbering run is not a chapter file.** Notes sections are grouped under
+  the headings the *author* numbered by — often a part that the Contents (and
+  so your split) divides into several chapters, each case history its own
+  file. `groups.json` maps each notes-section heading to the run of files it
+  covers; numbering continues across them, and each note lands in whichever
+  file holds its marker.
+- **Align by sequence, never by the digits alone.** OCR turns a superscript
+  into a digit glued to the preceding word (`word3`, `»…«12`, `work.4`) —
+  olmOCR does this consistently — but also misreads some and drops others, and
+  ordinary text has glued digits too (`Typ2`, `B12`). The candidates' values
+  in reading order are aligned to 1..N by longest common subsequence, so a
+  misread or a stray digit costs only itself instead of shifting every later
+  note. Exclude what is never a marker before aligning: decimals, thousands
+  and times (`3,5`, `1.200`, `15.30`), references after an abbreviation
+  (`S.12`, `Abb.2`, `p.4`), markup (page spans, link targets, existing `[^n]`).
+- **Inferred anchors are reported, not hidden.** A note without a found
+  marker is anchored at the end of the block before the next linked marker
+  (python-markdown drops an unreferenced definition, so it must sit
+  *somewhere*) and printed as `INFERRED` — check each on the page image and
+  move it with a fix. Measured on a synthetic test (markers injected into real
+  chapter text, some dropped, one misread, glued-digit distractors added):
+  every present marker linked, exactly the dropped and misread ones inferred,
+  no distractor linked.
+- **Vision is no source for the markers.** Apple Vision read the superscripts
+  of a German paperback as apostrophes or not at all (`Kinderzimmer'`), so
+  run the linker on the olmOCR-based text; for a note olmOCR also missed, the
+  page image is the only evidence.
+- Run it last, after all word fixes, on the files you ship; it refuses files
+  that already contain `[^n]` refs.
+- Check every `INFERRED` anchor against `superscript_marks.py` (previous
+  section) and the page image, then repair the *text* with a fix (add or
+  correct the marker digit) rather than moving the anchor: the run stays
+  reproducible. First real run (a 1997 German paperback, 58 endnotes in six
+  runs, olmOCR text after cross-engine adjudication): 51 linked directly,
+  7 inferred. Of those, olmOCR had dropped 4 markers, misread 2 (`3`→`5`,
+  `30`→`50`) and read 1 as `*`. One note had no marker in print at all. The
+  print also repeated one number for a second marker. After the 7 marker
+  fixes, 57/58 linked, each on the page the audit found it on. The unprinted
+  note stays inferred, and the duplicate is linked as a second `[^n]` to the
+  same note, as printed.
+- The notes file keeps its title and page spans after linking; drop it from
+  the chapter list (the page-list loses those pages, which hold no text now).
 
 ## Bare footnote ref glued to a heading
 
